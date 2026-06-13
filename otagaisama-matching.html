@@ -1,0 +1,577 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>お互い様マッチング</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"/>
+<link href="https://fonts.googleapis.com/css2?family=Zen+Kaku+Gothic+New:wght@300;400;700&display=swap" rel="stylesheet"/>
+<script src="https://www.gstatic.com/firebasejs/9.0.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/9.0.0/firebase-database-compat.js"></script>
+<script src="https://unpkg.com/react@18/umd/react.production.min.js"></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js"></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0;}
+  body{font-family:'Zen Kaku Gothic New','Hiragino Kaku Gothic ProN','Meiryo',sans-serif;background:#F5F0E8;}
+  textarea,input,button{font-family:inherit;}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script type="text/babel">
+const { useState, useEffect, useRef } = React;
+
+// ── Firebase設定 ──────────────────────────────────────────
+const firebaseConfig = {
+  apiKey: "AIzaSyDYMaIoAi5JK01zhtmwH_XBnzH2OuT_66k",
+  authDomain: "otagaisama-matching.firebaseapp.com",
+  databaseURL: "https://otagaisama-matching-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "otagaisama-matching",
+  storageBucket: "otagaisama-matching.firebasestorage.app",
+  messagingSenderId: "649521026614",
+  appId: "1:649521026614:web:fe6e5b55b438d04ef9aa97"
+};
+firebase.initializeApp(firebaseConfig);
+const db = firebase.database();
+
+// ── 定数 ─────────────────────────────────────────────────
+const P = {
+  bg:"#F5F0E8",warm:"#E8DFC8",ink:"#2C2416",
+  accent:"#8B6914",accentLight:"#C49A2A",
+  red:"#C0392B",redLight:"#FDF0EF",
+  blue:"#2E6DA4",blueLight:"#EBF3FB",
+  green:"#2D6A4F",greenLight:"#D8F3E8",
+  orange:"#B5451B",orangeLight:"#FDF0E8",
+  border:"#C9B99A",shadow:"rgba(44,36,22,0.10)",
+};
+
+const TODAY = new Date();
+const fmt = d=>`${d.getMonth()+1}/${d.getDate()}(${["日","月","火","水","木","金","土"][d.getDay()]})`;
+const DATES = [
+  ...Array.from({length:7},(_,i)=>{
+    const d=new Date(TODAY); d.setDate(d.getDate()+i);
+    return {label:i===0?"今日":fmt(d), value:d.toISOString().slice(0,10)};
+  }),
+  {label:"あとで調整", value:"adjust"},
+];
+
+const AREA_LABELS = {nakagiri:"中切",higashino:"東野",yamaguchi:"山口",minami:"南地区"};
+const AREA_ID = new URLSearchParams(window.location.search).get("area")||"nakagiri";
+const AREA_LABEL = AREA_LABELS[AREA_ID]||AREA_ID;
+const ADMIN_NAME = "管理者";
+const san = name => name ? name+"さん" : "";
+
+let _uid = Date.now();
+const uid = () => String(++_uid);
+
+// ── HeartBtn ──────────────────────────────────────────────
+function HeartBtn({count,pressed,onPress,small,variant="wakaru"}){
+  const isIine=variant==="iine";
+  const color=isIine?P.green:P.blue;
+  const bg=isIine?P.greenLight:"#EEF4FF";
+  const icon=isIine?"👍":"🤝";
+  const label=isIine?"いいね":"わかる";
+  return (
+    <button onClick={onPress} style={{
+      display:"flex",alignItems:"center",gap:4,
+      background:pressed?bg:"transparent",
+      border:`1.5px solid ${pressed?color:P.border}`,
+      borderRadius:20,cursor:"pointer",
+      color:pressed?color:"#999",fontWeight:pressed?700:400,
+      fontFamily:"inherit",transition:"all 0.18s",
+      fontSize:small?12:13,padding:small?"2px 8px":"3px 11px",
+    }}>
+      <span>{icon}</span><span style={{fontSize:small?11:12}}>{label} {count}</span>
+    </button>
+  );
+}
+
+// ── NameBar ───────────────────────────────────────────────
+function NameBar({myName,setMyName}){
+  const [editing,setEditing]=useState(!myName);
+  const [tmp,setTmp]=useState(myName);
+  const isAdmin=myName===ADMIN_NAME;
+  if(editing) return (
+    <div style={{background:P.warm,borderBottom:`1px solid ${P.border}`,padding:"8px 16px",display:"flex",gap:8,alignItems:"center"}}>
+      <span style={{fontSize:12,color:"#888",whiteSpace:"nowrap"}}>あなたのお名前：</span>
+      <input value={tmp} onChange={e=>setTmp(e.target.value)} placeholder="ここに名前を"
+        onKeyDown={e=>{if(e.key==="Enter"&&tmp.trim()){const n=tmp.trim();setMyName(n);localStorage.setItem("otagaisama_name",n);setEditing(false);}}}
+        style={{flex:1,border:`1px solid ${P.border}`,borderRadius:8,padding:"5px 10px",fontSize:13,fontFamily:"inherit",background:"#fff",color:P.ink,outline:"none"}}
+      />
+      <button onClick={()=>{if(tmp.trim()){const n=tmp.trim();setMyName(n);localStorage.setItem("otagaisama_name",n);setEditing(false);}}} style={{
+        background:P.ink,color:"#fff",border:"none",borderRadius:8,
+        padding:"5px 14px",fontSize:13,fontWeight:700,cursor:"pointer",
+      }}>決定</button>
+    </div>
+  );
+  return (
+    <div style={{background:P.warm,borderBottom:`1px solid ${P.border}`,padding:"8px 16px",display:"flex",alignItems:"center",justifyContent:"space-between"}}>
+      <span style={{fontSize:11,color:"#aaa"}}>👍 いいね順に表示</span>
+      <div style={{display:"flex",gap:6,alignItems:"center"}}>
+        {isAdmin&&<span style={{fontSize:11,background:P.accent,color:"#fff",borderRadius:10,padding:"1px 8px",fontWeight:700}}>🔑 管理者</span>}
+        <button onClick={()=>{setTmp(myName);setEditing(true);}} style={{
+          background:"transparent",border:`1px solid ${P.border}`,borderRadius:20,
+          padding:"4px 16px",fontSize:15,fontWeight:700,color:P.accent,cursor:"pointer",
+        }}>👤 {myName}</button>
+      </div>
+    </div>
+  );
+}
+
+// ── OfferForm ─────────────────────────────────────────────
+function OfferForm({myName,onSubmit,onCancel}){
+  const [name,setName]=useState(myName||"");
+  const [text,setText]=useState("");
+  const [dates,setDates]=useState([]);
+  const toggle=v=>setDates(p=>p.includes(v)?p.filter(x=>x!==v):[...p,v]);
+  const inp={width:"100%",border:`1px solid ${P.border}`,borderRadius:8,padding:"7px 10px",fontSize:13,fontFamily:"inherit",background:"#fff",color:P.ink,boxSizing:"border-box",outline:"none"};
+  return (
+    <div style={{background:P.greenLight,border:`2px solid ${P.green}`,borderRadius:12,padding:"14px 16px",marginTop:10}}>
+      <p style={{margin:"0 0 4px",fontWeight:800,color:P.green,fontSize:14}}>✋ できるよ</p>
+      <p style={{margin:"0 0 8px",fontSize:11,color:P.green}}>行ける日を選んでください（複数OK）</p>
+      <div style={{display:"flex",flexWrap:"wrap",gap:5,marginBottom:10}}>
+        {DATES.map(d=>{const sel=dates.includes(d.value);return(
+          <button key={d.value} onClick={()=>toggle(d.value)} style={{
+            background:sel?P.green:"#fff",color:sel?"#fff":P.ink,
+            border:`1.5px solid ${sel?P.green:P.border}`,borderRadius:20,
+            padding:"4px 12px",fontSize:12,fontWeight:sel?700:400,cursor:"pointer",transition:"all 0.15s",
+          }}>{d.label}</button>
+        );})}
+      </div>
+      <input value={name} onChange={e=>setName(e.target.value)} placeholder="お名前" style={{...inp,marginBottom:8}}/>
+      <textarea value={text} onChange={e=>setText(e.target.value)} placeholder="一言どうぞ（例：午後なら大丈夫です！）"
+        style={{...inp,minHeight:60,resize:"vertical",marginBottom:10}}/>
+      <div style={{display:"flex",gap:8}}>
+        <button onClick={()=>{if(!text.trim()||dates.length===0)return;onSubmit({id:uid(),author:name||"匿名さん",dates,text:text.trim(),hearts:0,liked:false,accepted:false,comments:[]});}} style={{
+          flex:1,background:dates.length>0?P.green:"#aaa",color:"#fff",border:"none",borderRadius:8,
+          padding:"9px",fontSize:14,fontWeight:800,cursor:dates.length>0?"pointer":"default",
+        }}>送る 🙌</button>
+        <button onClick={onCancel} style={{background:"transparent",border:`1px solid ${P.border}`,borderRadius:8,padding:"9px 16px",fontSize:13,cursor:"pointer",color:"#888"}}>キャンセル</button>
+      </div>
+    </div>
+  );
+}
+
+// ── RaiseForm ─────────────────────────────────────────────
+function RaiseForm({myName,onSubmit,onCancel}){
+  const [name,setName]=useState(myName||"");
+  const [text,setText]=useState("");
+  const inp={width:"100%",border:`1px solid ${P.border}`,borderRadius:8,padding:"7px 10px",fontSize:13,fontFamily:"inherit",background:"#fff",color:P.ink,boxSizing:"border-box",outline:"none"};
+  return (
+    <div style={{background:P.orangeLight,border:`2px solid ${P.orange}`,borderRadius:12,padding:"14px 16px",marginTop:10}}>
+      <p style={{margin:"0 0 10px",fontWeight:800,color:P.orange,fontSize:14}}>🙋 助けて！</p>
+      <input value={name} onChange={e=>setName(e.target.value)} placeholder="お名前" style={{...inp,marginBottom:8}}/>
+      <textarea value={text} onChange={e=>setText(e.target.value)} placeholder="どんなことで困っていますか？"
+        style={{...inp,minHeight:60,resize:"vertical",marginBottom:10}}/>
+      <div style={{display:"flex",gap:8}}>
+        <button onClick={()=>{if(!text.trim())return;onSubmit({id:uid(),author:name||"匿名さん",text:text.trim(),liked:false,contacted:false,reply:"",comments:[]});}} style={{
+          flex:1,background:P.orange,color:"#fff",border:"none",borderRadius:8,
+          padding:"9px",fontSize:14,fontWeight:800,cursor:"pointer",
+        }}>送る</button>
+        <button onClick={onCancel} style={{background:"transparent",border:`1px solid ${P.border}`,borderRadius:8,padding:"9px 16px",fontSize:13,cursor:"pointer",color:"#888"}}>キャンセル</button>
+      </div>
+    </div>
+  );
+}
+
+// ── PostForm ──────────────────────────────────────────────
+function PostForm({type,myName,onPost,onClose}){
+  const [text,setText]=useState("");
+  const [author,setAuthor]=useState(myName||"");
+  const isKon=type==="kon";const color=isKon?P.red:P.blue;
+  const inp={width:"100%",border:`1px solid ${P.border}`,borderRadius:8,padding:"8px 10px",fontSize:13,fontFamily:"inherit",background:P.bg,color:P.ink,boxSizing:"border-box",marginBottom:8,outline:"none"};
+  return (
+    <div style={{background:"#fff",border:`2px solid ${color}`,borderRadius:14,padding:18,marginBottom:14,boxShadow:`0 4px 16px ${P.shadow}`}}>
+      <p style={{margin:"0 0 10px",fontWeight:700,color,fontSize:13}}>{isKon?"😔 助けてを書く":"💪 できることを書く"}</p>
+      <textarea value={text} onChange={e=>setText(e.target.value)} placeholder={isKon?"例：重い荷物が運べなくて…":"例：車出せます、週末なら…"} style={{...inp,minHeight:70,resize:"vertical"}}/>
+      <input value={author} onChange={e=>setAuthor(e.target.value)} placeholder="お名前" style={inp}/>
+      <div style={{display:"flex",gap:8}}>
+        <button onClick={()=>{if(text.trim()){onPost(text.trim(),author||"匿名さん");onClose();}}} style={{flex:1,background:color,color:"#fff",border:"none",borderRadius:8,padding:9,fontSize:13,fontWeight:700,cursor:"pointer"}}>投稿する</button>
+        <button onClick={onClose} style={{background:"transparent",border:`1px solid ${P.border}`,borderRadius:8,padding:"9px 14px",fontSize:13,cursor:"pointer",color:"#888"}}>キャンセル</button>
+      </div>
+    </div>
+  );
+}
+
+// ── OfferCard ─────────────────────────────────────────────
+function OfferCard({offer,konAuthor,myName,isOwner,onLike,onAccept,anyAccepted,onComment}){
+  const [commentText,setCommentText]=useState("");
+  const isParty=myName&&(myName===konAuthor||myName===offer.author);
+  return (
+    <div style={{
+      background:offer.accepted?P.greenLight:anyAccepted&&!offer.accepted?"#F9F9F9":"#fff",
+      border:`1.5px solid ${offer.accepted?P.green:P.border}`,
+      borderRadius:10,padding:"10px 14px",marginBottom:6,
+      opacity:anyAccepted&&!offer.accepted?0.7:1,
+    }}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"flex-start",marginBottom:4}}>
+        <div style={{display:"flex",gap:6,alignItems:"center",flexWrap:"wrap"}}>
+          <span style={{fontSize:12,fontWeight:700,color:P.ink}}>{san(offer.author)}</span>
+          {(offer.dates||[offer.date]).filter(Boolean).map(dv=>(
+            <span key={dv} style={{background:P.greenLight,color:P.green,border:`1px solid ${P.green}`,borderRadius:10,padding:"1px 7px",fontSize:11,fontWeight:700}}>
+              📅 {DATES.find(d=>d.value===dv)?.label??dv}
+            </span>
+          ))}
+          {offer.accepted&&<span style={{background:P.green,color:"#fff",borderRadius:10,padding:"1px 8px",fontSize:11,fontWeight:700}}>🙏 お願いしました</span>}
+        </div>
+        <HeartBtn count={offer.hearts||0} pressed={offer.liked} onPress={onLike} variant="iine" small/>
+      </div>
+      <p style={{margin:"0 0 8px",fontSize:13,color:P.ink,lineHeight:1.5}}>{offer.text}</p>
+      {isOwner&&!offer.accepted&&!anyAccepted&&(
+        <button onClick={onAccept} style={{background:"#fff",color:P.green,border:`1.5px solid ${P.green}`,borderRadius:20,padding:"4px 14px",fontSize:12,fontWeight:700,cursor:"pointer"}}>🙏 この方にお願いする</button>
+      )}
+      {offer.accepted&&isOwner&&(
+        <p style={{margin:0,fontSize:12,color:P.green}}>{san(offer.author)}にLINEなどで直接ご連絡ください 📩</p>
+      )}
+      {anyAccepted&&!offer.accepted&&(
+        <div style={{marginTop:6,background:P.warm,borderRadius:8,padding:"8px 12px"}}>
+          <p style={{margin:0,fontSize:13,color:P.accent,lineHeight:1.7}}>
+            ありがとうございました🙏<br/>
+            <span style={{fontSize:12,color:"#999"}}>助けてが解決したようです。また他の件でもぜひお願いします！</span>
+          </p>
+        </div>
+      )}
+      {offer.accepted&&isParty&&(
+        <div style={{marginTop:10,borderTop:`1px dashed ${P.green}`,paddingTop:10}}>
+          <p style={{margin:"0 0 6px",fontSize:11,fontWeight:700,color:P.green}}>💬 当事者メモ（ふたりだけ見えます）</p>
+          {Object.values(offer.comments||{}).map((c,i)=>(
+            <div key={i} style={{background:c.author===myName?"#EBF3FB":"#fff",border:`1px solid ${P.border}`,borderRadius:8,padding:"6px 10px",marginBottom:4}}>
+              <span style={{fontSize:11,fontWeight:700,color:P.accent}}>{san(c.author)}</span>
+              <p style={{margin:"2px 0 0",fontSize:13,color:P.ink,lineHeight:1.5}}>{c.text}</p>
+            </div>
+          ))}
+          <div style={{display:"flex",gap:6,marginTop:6}}>
+            <input value={commentText} onChange={e=>setCommentText(e.target.value)} placeholder="一言どうぞ…"
+              style={{flex:1,border:`1px solid ${P.border}`,borderRadius:8,padding:"6px 10px",fontSize:13,background:"#fff",color:P.ink,outline:"none"}}
+            />
+            <button onClick={()=>{if(!commentText.trim())return;onComment({author:myName,text:commentText.trim()});setCommentText("");}} style={{
+              background:P.green,color:"#fff",border:"none",borderRadius:8,padding:"6px 14px",fontSize:13,fontWeight:700,cursor:"pointer",
+            }}>送る</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── RaiseCard ─────────────────────────────────────────────
+function RaiseCard({r,itemAuthor,myName,canEdit,onLike,onReply,onComment}){
+  const [replyText,setReplyText]=useState("");
+  const [forming,setForming]=useState(false);
+  const [commentText,setCommentText]=useState("");
+  const isParty=myName&&(myName===itemAuthor||myName===r.author);
+  return (
+    <div style={{background:r.contacted?P.greenLight:P.orangeLight,border:`1px solid ${r.contacted?P.green:P.border}`,borderRadius:10,padding:"9px 12px",marginBottom:6}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:3}}>
+        <div style={{display:"flex",gap:6,alignItems:"center"}}>
+          <span style={{fontSize:12,fontWeight:700,color:P.ink}}>{san(r.author)}</span>
+          {r.contacted&&<span style={{background:P.green,color:"#fff",borderRadius:10,padding:"1px 8px",fontSize:11,fontWeight:700}}>📩 返信済</span>}
+        </div>
+        <HeartBtn count={r.hearts||0} pressed={r.liked} onPress={onLike} small/>
+      </div>
+      <p style={{margin:"0 0 6px",fontSize:13,color:P.ink,lineHeight:1.5}}>{r.text}</p>
+      {r.reply&&!forming&&(
+        <div style={{background:"#fff",borderLeft:`3px solid ${P.green}`,borderRadius:"0 8px 8px 0",padding:"6px 10px",marginBottom:6}}>
+          <p style={{margin:"0 0 2px",fontSize:11,color:P.green,fontWeight:700}}>{san(itemAuthor)}より</p>
+          <p style={{margin:0,fontSize:13,color:P.ink,lineHeight:1.5}}>{r.reply}</p>
+          <p style={{margin:"4px 0 0",fontSize:11,color:"#aaa"}}>あとはLINEか当事者メモで！ 📩</p>
+          {canEdit&&<button onClick={()=>{setReplyText(r.reply);setForming(true);}} style={{marginTop:6,background:"transparent",color:"#aaa",border:`1px solid #ddd`,borderRadius:16,padding:"2px 10px",fontSize:11,cursor:"pointer"}}>✏️ 編集</button>}
+        </div>
+      )}
+      {canEdit&&!r.contacted&&!forming&&(
+        <button onClick={()=>setForming(true)} style={{background:"#fff",color:P.green,border:`1.5px solid ${P.green}`,borderRadius:20,padding:"4px 14px",fontSize:12,fontWeight:700,cursor:"pointer"}}>↩ 返信する</button>
+      )}
+      {canEdit&&forming&&(
+        <div style={{marginTop:6}}>
+          <textarea value={replyText} onChange={e=>setReplyText(e.target.value)} placeholder={`${san(r.author)}への一言`}
+            style={{width:"100%",border:`1px solid ${P.green}`,borderRadius:8,padding:"7px 10px",fontSize:13,background:"#fff",color:P.ink,boxSizing:"border-box",outline:"none",minHeight:56,resize:"vertical",marginBottom:6}}
+          />
+          <div style={{display:"flex",gap:6}}>
+            <button onClick={()=>{if(replyText.trim()){onReply(replyText.trim());setForming(false);}}} style={{flex:1,background:P.green,color:"#fff",border:"none",borderRadius:8,padding:"7px",fontSize:13,fontWeight:800,cursor:"pointer"}}>送る</button>
+            <button onClick={()=>setForming(false)} style={{background:"transparent",border:`1px solid ${P.border}`,borderRadius:8,padding:"7px 12px",fontSize:12,cursor:"pointer",color:"#888"}}>キャンセル</button>
+          </div>
+        </div>
+      )}
+      {r.contacted&&isParty&&(
+        <div style={{marginTop:8,borderTop:`1px dashed ${P.green}`,paddingTop:8}}>
+          <p style={{margin:"0 0 6px",fontSize:11,fontWeight:700,color:P.green}}>💬 当事者メモ（ふたりだけ見えます）</p>
+          {Object.values(r.comments||{}).map((c,i)=>(
+            <div key={i} style={{background:c.author===myName?"#EBF3FB":"#fff",border:`1px solid ${P.border}`,borderRadius:8,padding:"6px 10px",marginBottom:4}}>
+              <span style={{fontSize:11,fontWeight:700,color:P.accent}}>{san(c.author)}</span>
+              <p style={{margin:"2px 0 0",fontSize:13,color:P.ink,lineHeight:1.5}}>{c.text}</p>
+            </div>
+          ))}
+          <div style={{display:"flex",gap:6,marginTop:6}}>
+            <input value={commentText} onChange={e=>setCommentText(e.target.value)} placeholder="一言どうぞ…"
+              style={{flex:1,border:`1px solid ${P.border}`,borderRadius:8,padding:"6px 10px",fontSize:13,background:"#fff",color:P.ink,outline:"none"}}
+            />
+            <button onClick={()=>{if(!commentText.trim())return;onComment({author:myName,text:commentText.trim()});setCommentText("");}} style={{
+              background:P.green,color:"#fff",border:"none",borderRadius:8,padding:"6px 14px",fontSize:13,fontWeight:700,cursor:"pointer",
+            }}>送る</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── KonCard ───────────────────────────────────────────────
+function KonCard({item,myName,isAdmin,heartPressed,onHeart,onOffer,onLikeOffer,onAcceptOffer,onComment,onDelete}){
+  const [forming,setForming]=useState(false);
+  const [showOffers,setShowOffers]=useState(false);
+  const offers=Object.values(item.offers||{});
+  const accepted=offers.find(o=>o.accepted);
+  const count=offers.length;
+  const isOwner=myName&&myName===item.author;
+  const canEdit=isOwner||isAdmin;
+  return (
+    <div style={{background:accepted?P.greenLight:"#fff",border:`1.5px solid ${accepted?P.green:P.red}`,borderRadius:14,padding:"14px 16px",marginBottom:12,boxShadow:`0 2px 8px ${P.shadow}`}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:6}}>
+        <span style={{fontSize:11,fontWeight:700,color:P.red,letterSpacing:"0.08em"}}>😔 助けて</span>
+        <div style={{display:"flex",gap:5,alignItems:"center"}}>
+          {count>0&&!accepted&&<span style={{background:P.greenLight,color:P.green,border:`1px solid ${P.green}`,borderRadius:12,padding:"1px 8px",fontSize:11,fontWeight:700}}>✋ {count}件</span>}
+          {accepted&&<span style={{background:P.green,color:"#fff",borderRadius:12,padding:"2px 9px",fontSize:11,fontWeight:700}}>🙏 解決中</span>}
+          {isOwner&&<span style={{fontSize:10,color:P.accent,fontWeight:700}}>自分の投稿</span>}
+        </div>
+      </div>
+      <p style={{margin:"0 0 12px",fontSize:15,lineHeight:1.65,color:P.ink,fontWeight:500}}>{item.text}</p>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+        <span style={{fontSize:12,color:"#aaa"}}>{san(item.author)}</span>
+        <div style={{display:"flex",gap:7,alignItems:"center"}}>
+          <HeartBtn count={item.hearts||0} pressed={heartPressed} onPress={()=>onHeart(item.id)} variant="wakaru" small/>
+          {!accepted&&!forming&&(
+            <button onClick={()=>{setForming(true);setShowOffers(true);}} style={{background:P.blue,color:"#fff",border:"none",borderRadius:20,padding:"5px 14px",fontSize:13,fontWeight:800,cursor:"pointer",boxShadow:`0 2px 6px rgba(46,109,164,0.35)`}}>✋ できるよ</button>
+          )}
+          {canEdit&&(
+            <button onClick={()=>{if(window.confirm("この投稿を取り消しますか？"))onDelete(item.id);}} style={{background:"transparent",color:"#ccc",border:`1px solid #ddd`,borderRadius:20,padding:"5px 10px",fontSize:11,cursor:"pointer"}}>🗑</button>
+          )}
+        </div>
+      </div>
+      {forming&&<OfferForm myName={myName} onSubmit={o=>{onOffer(item.id,o);setForming(false);setShowOffers(true);}} onCancel={()=>setForming(false)}/>}
+      {count>0&&(
+        <div style={{marginTop:10,borderTop:`1px dashed ${P.border}`,paddingTop:10}}>
+          <button onClick={()=>setShowOffers(v=>!v)} style={{background:"none",border:"none",cursor:"pointer",color:P.green,fontWeight:700,fontSize:13,padding:0,display:"flex",alignItems:"center",gap:5,marginBottom:showOffers?10:0}}>
+            <span>💬</span><span>{count}人が手を挙げています</span>
+            <span style={{color:"#bbb",fontWeight:400,fontSize:11}}>{showOffers?"▲":"▼"}</span>
+          </button>
+          {showOffers&&offers.sort((a,b)=>(b.hearts||0)-(a.hearts||0)).map(o=>(
+            <OfferCard key={o.id} offer={o} konAuthor={item.author} myName={myName} isOwner={canEdit}
+              onLike={()=>onLikeOffer(item.id,o.id)}
+              onAccept={()=>onAcceptOffer(item.id,o.id)}
+              anyAccepted={!!accepted}
+              onComment={c=>onComment(item.id,o.id,c)}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── DekCard ───────────────────────────────────────────────
+function DekCard({item,myName,isAdmin,heartPressed,onHeart,onRaise,onLikeRaise,onReply,onCommentRaise,onDelete}){
+  const [forming,setForming]=useState(false);
+  const [showRaises,setShowRaises]=useState(false);
+  const raises=Object.values(item.raises||{});
+  const count=raises.length;
+  const matchCount=raises.filter(r=>r.contacted).length;
+  const isOwner=myName&&myName===item.author;
+  const canEdit=isOwner||isAdmin;
+  return (
+    <div style={{background:"#fff",border:`1.5px solid ${P.blue}`,borderRadius:14,padding:"14px 16px",marginBottom:12,boxShadow:`0 2px 8px ${P.shadow}`}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",marginBottom:6}}>
+        <div style={{display:"flex",gap:6,alignItems:"center"}}>
+          <span style={{fontSize:11,fontWeight:700,color:P.blue,letterSpacing:"0.08em"}}>💪 できるよ</span>
+          {matchCount>0&&<span style={{fontSize:11,background:P.greenLight,color:P.green,border:`1px solid ${P.green}`,borderRadius:10,padding:"1px 7px",fontWeight:700}}>✅ {matchCount}件マッチ済</span>}
+        </div>
+        {isOwner&&<span style={{fontSize:10,color:P.accent,fontWeight:700}}>自分の投稿</span>}
+      </div>
+      <p style={{margin:"0 0 12px",fontSize:15,lineHeight:1.65,color:P.ink,fontWeight:500}}>{item.text}</p>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center"}}>
+        <span style={{fontSize:12,color:"#aaa"}}>{san(item.author)}</span>
+        <div style={{display:"flex",gap:7,alignItems:"center"}}>
+          <HeartBtn count={item.hearts||0} pressed={heartPressed} onPress={()=>onHeart(item.id)} variant="iine" small/>
+          {!forming&&(
+            <button onClick={()=>setForming(true)} style={{background:P.orange,color:"#fff",border:"none",borderRadius:20,padding:"5px 14px",fontSize:13,fontWeight:800,cursor:"pointer",boxShadow:`0 2px 6px rgba(181,69,27,0.30)`}}>🙋 助けて</button>
+          )}
+          {canEdit&&(
+            <button onClick={()=>{if(window.confirm("この投稿を取り消しますか？"))onDelete(item.id);}} style={{background:"transparent",color:"#ccc",border:`1px solid #ddd`,borderRadius:20,padding:"5px 10px",fontSize:11,cursor:"pointer"}}>🗑</button>
+          )}
+        </div>
+      </div>
+      {forming&&<RaiseForm myName={myName} onSubmit={r=>{onRaise(item.id,r);setForming(false);setShowRaises(true);}} onCancel={()=>setForming(false)}/>}
+      {count>0&&(
+        <div style={{marginTop:10,borderTop:`1px dashed ${P.border}`,paddingTop:10}}>
+          <button onClick={()=>setShowRaises(v=>!v)} style={{background:"none",border:"none",cursor:"pointer",color:P.orange,fontWeight:700,fontSize:13,padding:0,display:"flex",alignItems:"center",gap:5,marginBottom:showRaises?10:0}}>
+            <span>🙋</span><span>{count}人が助けを求めています</span>
+            <span style={{color:"#bbb",fontWeight:400,fontSize:11}}>{showRaises?"▲":"▼"}</span>
+          </button>
+          {showRaises&&raises.map(r=>(
+            <RaiseCard key={r.id} r={r} itemAuthor={item.author} myName={myName} canEdit={canEdit}
+              onLike={()=>onLikeRaise(item.id,r.id)}
+              onReply={text=>onReply(item.id,r.id,text)}
+              onComment={c=>onCommentRaise(item.id,r.id,c)}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── App ───────────────────────────────────────────────────
+function App(){
+  const [konCards,setKonCards]=useState({});
+  const [dekCards,setDekCards]=useState({});
+  const [konLiked,setKonLiked]=useState({});
+  const [dekLiked,setDekLiked]=useState({});
+  const [showKonForm,setShowKonForm]=useState(false);
+  const [showDekForm,setShowDekForm]=useState(false);
+  const [myName,setMyName]=useState(()=>localStorage.getItem("otagaisama_name")||"");
+  const [loading,setLoading]=useState(true);
+  const isAdmin=myName===ADMIN_NAME;
+  const areaRef=db.ref(`areas/${AREA_ID}`);
+
+  // Firebase リアルタイム同期
+  useEffect(()=>{
+    areaRef.child("kon").on("value",snap=>{
+      setKonCards(snap.val()||{});
+      setLoading(false);
+    });
+    areaRef.child("dek").on("value",snap=>{
+      setDekCards(snap.val()||{});
+    });
+    return ()=>areaRef.off();
+  },[]);
+
+  const sort=obj=>Object.values(obj||{}).sort((a,b)=>(b.hearts||0)-(a.hearts||0));
+
+  // 困りごと操作
+  const addKon=(text,author)=>{
+    const id=uid();
+    areaRef.child(`kon/${id}`).set({id,text,author,hearts:0,offers:{}});
+  };
+  const deleteKon=id=>areaRef.child(`kon/${id}`).remove();
+  const heartKon=id=>{
+    if(konLiked[id])return;
+    setKonLiked(p=>({...p,[id]:true}));
+    areaRef.child(`kon/${id}/hearts`).transaction(h=>(h||0)+1);
+  };
+  const addOffer=(konId,offer)=>areaRef.child(`kon/${konId}/offers/${offer.id}`).set(offer);
+  const likeOffer=(konId,offerId)=>areaRef.child(`kon/${konId}/offers/${offerId}/hearts`).transaction(h=>(h||0)+1);
+  const acceptOffer=(konId,offerId)=>{
+    const offers=konCards[konId]?.offers||{};
+    Object.keys(offers).forEach(oid=>{
+      areaRef.child(`kon/${konId}/offers/${oid}/accepted`).set(oid===offerId);
+    });
+  };
+  const commentOffer=(konId,offerId,comment)=>{
+    const cid=uid();
+    areaRef.child(`kon/${konId}/offers/${offerId}/comments/${cid}`).set(comment);
+  };
+
+  // できるよ操作
+  const addDek=(text,author)=>{
+    const id=uid();
+    areaRef.child(`dek/${id}`).set({id,text,author,hearts:0,raises:{}});
+  };
+  const deleteDek=id=>areaRef.child(`dek/${id}`).remove();
+  const heartDek=id=>{
+    if(dekLiked[id])return;
+    setDekLiked(p=>({...p,[id]:true}));
+    areaRef.child(`dek/${id}/hearts`).transaction(h=>(h||0)+1);
+  };
+  const addRaise=(dekId,raise)=>areaRef.child(`dek/${dekId}/raises/${raise.id}`).set(raise);
+  const likeRaise=(dekId,raiseId)=>areaRef.child(`dek/${dekId}/raises/${raiseId}/hearts`).transaction(h=>(h||0)+1);
+  const replyRaise=(dekId,raiseId,text)=>{
+    areaRef.child(`dek/${dekId}/raises/${raiseId}/reply`).set(text);
+    areaRef.child(`dek/${dekId}/raises/${raiseId}/contacted`).set(true);
+  };
+  const commentRaise=(dekId,raiseId,comment)=>{
+    const cid=uid();
+    areaRef.child(`dek/${dekId}/raises/${raiseId}/comments/${cid}`).set(comment);
+  };
+
+  if(loading) return (
+    <div style={{minHeight:"100vh",background:P.bg,display:"flex",alignItems:"center",justifyContent:"center",fontSize:16,color:P.ink}}>
+      読み込み中…
+    </div>
+  );
+
+  return (
+    <div style={{minHeight:"100vh",background:P.bg,color:P.ink}}>
+      {/* ヘッダー */}
+      <div style={{background:`linear-gradient(160deg,#1a1208 0%,#2C2416 60%,#1a1208 100%)`,padding:"22px 16px 18px",textAlign:"left",borderBottom:`2px solid ${P.accentLight}`}}>
+        <div style={{marginBottom:16,textAlign:"center"}}>
+          <div style={{position:"relative"}}>
+            <div style={{position:"absolute",top:"50%",left:"50%",transform:"translate(-50%,-50%)",width:220,height:220,borderRadius:"50%",background:"radial-gradient(circle,rgba(196,154,42,0.08) 0%,transparent 70%)",pointerEvents:"none"}}/>
+            <p style={{margin:"0 0 0px",fontSize:26,color:P.accentLight,letterSpacing:"0.25em",fontWeight:300,lineHeight:1.3}}>{AREA_LABEL}</p>
+            <p style={{margin:0,fontSize:26,fontWeight:300,color:"#fff",letterSpacing:"0.2em",lineHeight:1.3,textShadow:`0 0 30px rgba(196,154,42,0.25)`}}>お互い様マッチング</p>
+            <div style={{display:"flex",alignItems:"center",justifyContent:"center",gap:8,marginTop:8}}>
+              <div style={{flex:1,height:1,background:`linear-gradient(to right,transparent,${P.accentLight})`}}/>
+              <span style={{fontSize:12,color:P.accentLight}}>◆</span>
+              <div style={{flex:1,height:1,background:`linear-gradient(to left,transparent,${P.accentLight})`}}/>
+            </div>
+          </div>
+        </div>
+        <div style={{marginBottom:12}}>
+          <div style={{display:"flex",gap:8,marginBottom:10,alignItems:"flex-start"}}>
+            <span style={{fontSize:22,lineHeight:1.2,flexShrink:0}}>💪</span>
+            <div>
+              <p style={{margin:"0 0 2px",fontSize:17,fontWeight:700,color:"#fff"}}>「できるよ」登録</p>
+              <p style={{margin:0,fontSize:19,color:"#bbb",lineHeight:1.7}}>困ってる人から投稿あったら、<br/>やれる時だけ選んで、連絡。</p>
+            </div>
+          </div>
+          <div style={{display:"flex",gap:8,alignItems:"flex-start"}}>
+            <span style={{fontSize:22,lineHeight:1.2,flexShrink:0}}>😔</span>
+            <div>
+              <p style={{margin:"0 0 2px",fontSize:17,fontWeight:700,color:"#fff"}}>「助けて」投稿</p>
+              <p style={{margin:0,fontSize:19,color:"#bbb",lineHeight:1.7}}>地域の人から「できるよ」あるかも。<br/>複数できるよから選んで、連絡。</p>
+            </div>
+          </div>
+        </div>
+        <div style={{borderTop:"1px solid rgba(255,255,255,0.12)",paddingTop:8,fontSize:15,color:"#777",lineHeight:1.9}}>
+          <p style={{margin:0}}>※リアルなつながりが基本　※自己責任マッチング</p>
+          <p style={{margin:0}}>※お礼など当事者で　　　※右上に名前（ID）入力</p>
+        </div>
+      </div>
+
+      <NameBar myName={myName} setMyName={setMyName}/>
+
+      <div style={{display:"grid",gridTemplateColumns:"1fr 1fr",maxWidth:960,margin:"0 auto",padding:"16px 12px"}}>
+        <div style={{paddingRight:10}}>
+          <button onClick={()=>{setShowDekForm(v=>!v);setShowKonForm(false);}} style={{width:"100%",background:P.blue,color:"#fff",border:"none",borderRadius:10,padding:"11px",fontSize:15,fontWeight:800,cursor:"pointer",boxShadow:`0 2px 8px rgba(46,109,164,0.30)`,marginBottom:12}}>💪 できるよ</button>
+          {showDekForm&&<PostForm type="dek" myName={myName} onPost={addDek} onClose={()=>setShowDekForm(false)}/>}
+          {sort(dekCards).map(item=>(
+            <DekCard key={item.id} item={item} myName={myName} isAdmin={isAdmin}
+              heartPressed={!!dekLiked[item.id]} onHeart={heartDek}
+              onRaise={addRaise} onLikeRaise={likeRaise}
+              onReply={replyRaise} onCommentRaise={commentRaise} onDelete={deleteDek}
+            />
+          ))}
+        </div>
+        <div style={{paddingLeft:10,borderLeft:`1px dashed ${P.border}`}}>
+          <button onClick={()=>{setShowKonForm(v=>!v);setShowDekForm(false);}} style={{width:"100%",background:P.red,color:"#fff",border:"none",borderRadius:10,padding:"11px",fontSize:15,fontWeight:800,cursor:"pointer",boxShadow:`0 2px 8px rgba(192,57,43,0.30)`,marginBottom:12}}>😔 助けて</button>
+          {showKonForm&&<PostForm type="kon" myName={myName} onPost={addKon} onClose={()=>setShowKonForm(false)}/>}
+          {sort(konCards).map(item=>(
+            <KonCard key={item.id} item={item} myName={myName} isAdmin={isAdmin}
+              heartPressed={!!konLiked[item.id]} onHeart={heartKon}
+              onOffer={addOffer} onLikeOffer={likeOffer} onAcceptOffer={acceptOffer}
+              onComment={commentOffer} onDelete={deleteKon}
+            />
+          ))}
+        </div>
+      </div>
+
+      <div style={{borderTop:`1px solid ${P.border}`,padding:"12px 20px",textAlign:"center",fontSize:11,color:"#bbb",background:P.warm}}>
+        中津川市　{AREA_LABEL}地区　お互い様マッチング
+      </div>
+    </div>
+  );
+}
+
+ReactDOM.createRoot(document.getElementById("root")).render(<App/>);
+</script>
+</body>
+</html>
